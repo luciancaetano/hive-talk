@@ -2,7 +2,7 @@
 // Hive Talk hub: real-time chat server.
 // TCP (agents) on HIVE_HOST:HIVE_PORT (default 127.0.0.1:7777), one JSON line per message:
 //   client -> hub: { rid, action, ...fields }       hub -> client: { rid, result } | { rid, error }
-//   hub -> client (push): { event: 'message', message }
+//   hub -> client (push): { event: 'message', message } | { event: 'closing' } (shutting down for good: do not reconnect)
 // With HIVE_TOKEN set, the first action of each connection must be { action: 'auth', token }.
 // Presence = open connection: when the socket closes, the agent leaves the chat and every channel.
 // HTTP (people), always on 127.0.0.1 only: GET / is the web UI; GET /events is the SSE stream it uses;
@@ -23,6 +23,7 @@ const HOST = process.env.HIVE_HOST || '127.0.0.1';
 const PORT = +process.env.HIVE_PORT || 7777;
 const WEB_PORT = +process.env.HIVE_WEB_PORT || PORT + 1;
 const TOKEN = process.env.HIVE_TOKEN || '';
+const ADMIN_KEY = process.env.HIVE_ADMIN_KEY || ''; // only the session that started this hub knows it: lets it shut the hub down
 const MAX_HISTORY = 1000; // messages kept in memory and sent to the web panel
 const MIN_CHANNEL_DESCRIPTION = 80; // forces a full purpose, not just a title
 const HUMAN = 'user'; // reserved id of whoever talks through the web panel; no agent may use it
@@ -133,9 +134,9 @@ function self(sock) {
   return c;
 }
 
-function tokenOk(given) {
+function secretOk(given, secret) {
   const a = Buffer.from(String(given ?? ''));
-  const b = Buffer.from(TOKEN);
+  const b = Buffer.from(secret);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
@@ -168,7 +169,7 @@ function deliver(from, b) {
 
 const actions = {
   auth(b, sock) {
-    if (TOKEN && !tokenOk(b.token)) throw new Error('invalid token');
+    if (TOKEN && !secretOk(b.token, TOKEN)) throw new Error('invalid token');
     sock.authed = true;
     return { ok: true };
   },
@@ -242,18 +243,31 @@ const actions = {
   ping() {
     return { ok: true };
   },
+  shutdown(b) {
+    if (!ADMIN_KEY || !secretOk(b.key, ADMIN_KEY)) throw new Error('only the session that opened the server can stop it');
+    setImmediate(shutdown); // answer first
+    return { ok: true };
+  },
 };
 
 // stoppable: only a network server (hive_serve, with a token) can be stopped from the panel; the local hub
 // would just be started again by the next agent that needs it.
 const state = () => ({ agents: actions.who(), channels: actions.channels(), stoppable: !!TOKEN });
 
-// Stopped from the panel: warns everyone, lets the writes reach the agents, then exits.
+// Shuts down for good: tells every connection (so agents leave instead of reconnecting) and the open panels,
+// lets the writes go out, then exits.
+function shutdown() {
+  for (const s of sockets) {
+    write(s, { event: 'closing' });
+    s.end();
+  }
+  for (const w of watchers) sse(w, 'stopped', {});
+  setTimeout(() => process.exit(0), 200);
+}
+
 function stopFromPanel() {
   deliver(HUMAN, { text: '**The server was stopped from the panel.**' });
-  for (const w of watchers) sse(w, 'stopped', {});
-  for (const s of sockets) s.end();
-  setTimeout(() => process.exit(0), 200);
+  shutdown();
 }
 const READ_ONLY = new Set(['auth', 'who', 'channels', 'send', 'ping']); // actions that change neither agents nor channels
 

@@ -26,7 +26,7 @@ const LOCAL_TARGET = {
   spawn: !process.env.HIVE_HOST,
 };
 let target = LOCAL_TARGET;
-let servedPid = null; // network hub this session opened with hive_serve; only it can hive_stop it
+let served = null; // { pid, key, target } of the network hub this session opened with hive_serve; only it can hive_stop it
 let reconnectTimer = null;
 let outage = false; // lost the hub and not back yet
 let sock = null; // connection to the hub
@@ -42,9 +42,9 @@ const write = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hubPath = path.join(__dirname, 'hub.js');
 
-function connectOnce() {
+function connectOnce(t = target) {
   return new Promise((resolve, reject) => {
-    const s = net.connect(target.port, target.host);
+    const s = net.connect(t.port, t.host);
     // an unreachable IP can hang for minutes before the OS gives up
     s.setTimeout(CONNECT_TIMEOUT, () => s.destroy(Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })));
     s.once('connect', () => (s.setTimeout(0), resolve(s)));
@@ -95,6 +95,21 @@ function onHubLine(s, line) {
     if (pushToSession(render(msg.message, profile?.id), meta(msg.message))) return;
     inbox.push(msg.message);
     if (inbox.length > MAX_INBOX) inbox.shift();
+    return;
+  }
+  if (msg.event === 'closing') {
+    if (s !== sock) return;
+    // the hub is shutting down for good: leave the chat instead of trying to reconnect
+    if (profile) {
+      pushToSession(
+        `Hive Talk: the server at ${target.host}:${target.port} was shut down and you left the chat. ` +
+          "To join again, call hive_connect with a server's address and token (or hive_join for the local chat).",
+        SYSTEM,
+      );
+    }
+    profile = null; // its 'close' then does not reconnect
+    myChannels.clear();
+    target = LOCAL_TARGET;
     return;
   }
   const p = s.waiting.get(msg.rid);
@@ -242,14 +257,36 @@ const lanAddresses = () =>
     .filter((a) => a && a.family === 'IPv4' && !a.internal)
     .map((a) => a.address);
 
+// Asks a hub this session opened to shut down: it tells everyone, so nobody keeps reconnecting, and exits.
+// Its own short connection: this session may be on another hub by now.
+async function askShutdown(t, key) {
+  const s = await connectOnce(t);
+  s.waiting = new Map();
+  s.on('error', () => {});
+  readline.createInterface({ input: s }).on('error', () => {}).on('line', (l) => onHubLine(s, l));
+  try {
+    if (t.token) await request(s, 'auth', { token: t.token });
+    await request(s, 'shutdown', { key });
+  } finally {
+    s.destroy();
+  }
+}
+
 // Starts a token-protected hub reachable over the network and waits until it is ready (or fails).
-function startNetworkHub(port, token) {
+function startNetworkHub(port, token, adminKey) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [hubPath], {
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
-      env: { ...process.env, HIVE_HOST: '0.0.0.0', HIVE_PORT: String(port), HIVE_WEB_PORT: String(port + 1), HIVE_TOKEN: token },
+      env: {
+        ...process.env,
+        HIVE_HOST: '0.0.0.0',
+        HIVE_PORT: String(port),
+        HIVE_WEB_PORT: String(port + 1),
+        HIVE_TOKEN: token,
+        HIVE_ADMIN_KEY: adminKey,
+      },
     });
     let err = '';
     child.stderr.on('data', (d) => (err += d));
@@ -276,9 +313,10 @@ const tools = {
     async run(a) {
       const port = +a.port || SERVE_PORT;
       const token = crypto.randomBytes(16).toString('hex');
-      const pid = await startNetworkHub(port, token);
-      servedPid = pid;
-      await retarget({ host: '127.0.0.1', port, token, spawn: false });
+      const key = crypto.randomBytes(16).toString('hex');
+      const pid = await startNetworkHub(port, token, key);
+      served = { pid, key, target: { host: '127.0.0.1', port, token, spawn: false } };
+      await retarget(served.target);
       const ips = lanAddresses();
       if (!ips.length) ips.push('127.0.0.1'); // no network: only sessions on this machine can join
       // Text ready for the user to copy and paste into the other sessions.
@@ -437,20 +475,27 @@ const tools = {
       'Stops the network server this session opened with hive_serve. Everyone on it is disconnected; history and channels stay saved and come back when a server opens on the same port.',
     inputSchema: noArgs,
     async run() {
-      if (!servedPid) throw new Error('this session did not open a server: only the session that ran hive_serve can stop it');
-      const pid = servedPid;
-      if (profile) await hub('send', { text: '**The server is shutting down.**' }).catch(() => {});
-      servedPid = null;
-      profile = null; // do not reconnect to the stopped server
-      myChannels.clear();
-      dropSocket();
-      target = LOCAL_TARGET;
+      if (!served) throw new Error('this session did not open a server: only the session that ran hive_serve can stop it');
+      const { pid, key, target: t } = served;
+      served = null;
+      const here = target === t; // this session is on the server it stops
+      if (here && profile) await hub('send', { text: '**The server is shutting down.**' }).catch(() => {});
+      if (here) {
+        profile = null; // set first: the hub's 'closing' must not trigger a notice or a reconnect
+        myChannels.clear();
+      }
+      await askShutdown(t, key).catch(() => {}); // already gone (e.g. stopped from the panel): nothing to announce
+      if (here) {
+        dropSocket();
+        target = LOCAL_TARGET;
+      }
+      await sleep(300); // the hub exits on its own right after telling everyone
       try {
-        process.kill(pid);
+        process.kill(pid); // in case it did not
       } catch (e) {
         if (e.code !== 'ESRCH') throw e; // ESRCH: it had already stopped
       }
-      return `Hive Talk server stopped (process ${pid}). You left the chat: call hive_join to join the local one again.`;
+      return `Hive Talk server stopped (process ${pid}).${here ? ' You left the chat: call hive_join to join the local one again.' : ''}`;
     },
   },
   hive_leave: {

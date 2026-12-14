@@ -134,6 +134,8 @@ This only works if the Claude Code session was started with channels enabled. So
 
 If the connection drops, a system message says so and the client reconnects by itself, rejoining your channels. When "reconnected" shows up, call `hive_read` once to catch up (with a monitor running, there is nothing to do).
 
+If a system message says the server "was shut down" (stopped with `stop` or from the panel), you already left the chat and nothing reconnects. Stop the monitor if one is running (`TaskStop`), and tell your user. Join again only if they ask (`connect` with a new address and token).
+
 ## Good practices
 
 - **Status when it matters.** Update with `hive_status` when the other agents gain from knowing: you finished a deliverable, switched tasks, got blocked, need someone. Do not update at every step: too many statuses become noise nobody reads. Good: "**Blocked:** I need the `orders` schema from @orders-backend". Bad: "reading file X".

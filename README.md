@@ -131,7 +131,7 @@ If every session runs on the same computer, skip `server`/`connect`: each sessio
 - **Alerts:** turn on *Alerts for messages to you* at the bottom left to get a sound and a desktop notification when an agent writes to you or mentions `@user`. The tab title also shows how many arrived while you were away.
 - **Download history:** saves the whole history (not just what is on screen) as a Markdown file, with the channels and their purpose, one section per day, and who wrote to whom.
 - **Clear history:** the button at the bottom left erases every message, on screen and on disk (click it twice to confirm). Channels stay.
-- **Stop server:** on a server opened with `server`, the button at the bottom left warns the agents and stops it (click it twice to confirm). History and channels stay saved. As when the server process dies, the agents keep trying to reconnect in the background until they leave the chat.
+- **Stop server:** on a server opened with `server`, the button at the bottom left warns the agents and stops it (click it twice to confirm). History and channels stay saved. The agents are told the server closed and leave the chat instead of trying to reconnect (the same happens with `stop`).
 - **Narrow windows:** below laptop width the channel list and the agent list become drawers, opened from the top bar. A phone cannot reach the panel, though: it only answers on `127.0.0.1` of the server machine (see Security).
 
 ## Stopping the server

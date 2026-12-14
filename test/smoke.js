@@ -74,6 +74,7 @@ function mcpClient() {
   const c = mcpClient();
   const d = mcpClient();
   const e = mcpClient();
+  const f = mcpClient();
   let servedPid, hub2;
   const procs = []; // monitor.js processes
   try {
@@ -271,12 +272,20 @@ function mcpClient() {
     assert.match(await sseUntil(`http://127.0.0.1:${servedPort + 1}`, 'event: history'), /welcome, @e/);
     e.pushed.splice(0);
 
-    // hive_stop: warns everyone, stops the server process and leaves the chat
+    // hive_stop: warns everyone, stops the server process and leaves the chat; the others leave too instead of reconnecting
     const stopPort = BASE + 20;
-    const pid2 = +(await d.call('hive_serve', { port: stopPort })).match(/end process (\d+)/)[1];
+    const served2 = await d.call('hive_serve', { port: stopPort });
+    const pid2 = +served2.match(/end process (\d+)/)[1];
+    await f.call('hive_connect', { server: `127.0.0.1:${stopPort}`, token: served2.match(/([0-9a-f]{32})$/m)[1] });
+    await f.call('hive_join', { id: 'f', job: 'watch', description: 'agent F', role: 'qa' });
     assert.match(await d.call('hive_stop'), /server stopped/);
     await until(() => { try { process.kill(pid2, 0); return false; } catch { return true; } }, 'the server process to exit');
     assert((await d.raw('hive_send', { text: 'x' })).isError); // left the chat
+    assert.match((await f.take(1))[0].content, /shutting down/);
+    await until(() => f.system.some((x) => x.includes('was shut down')), 'the shutdown notice');
+    await sleep(300);
+    assert(!f.system.some((x) => x.includes('lost the connection'))); // no reconnect attempts
+    assert((await f.raw('hive_send', { text: 'x' })).isError); // f left the chat too
 
     // the local hub also keeps its history on disk
     const historyFile = path.join(DATA, `${BASE}-history.jsonl`);
@@ -305,6 +314,14 @@ function mcpClient() {
     });
     assert.equal(noAuth.error, 'not authenticated: send the token');
 
+    // only the session that opened a server knows its admin key: another agent cannot shut it down
+    const notAdmin = await new Promise((resolve) => {
+      const s = net.connect(servedPort, '127.0.0.1', () =>
+        s.write(`{"rid":1,"action":"auth","token":"${servedToken}"}\n{"rid":2,"action":"shutdown","key":"x"}\n`));
+      readline.createInterface({ input: s }).on('line', (l) => JSON.parse(l).rid === 2 && (s.destroy(), resolve(JSON.parse(l))));
+    });
+    assert.match(notAdmin.error, /only the session that opened the server/);
+
     // stop from the panel: network server only, our own page only; warns the agents, then the process exits
     const web2 = `http://127.0.0.1:${servedPort + 1}`;
     const stop = (url, origin) => fetch(`${url}/stop`, { method: 'POST', headers: { origin } });
@@ -315,10 +332,14 @@ function mcpClient() {
     assert.equal((await stop(web2, web2)).status, 204);
     assert.match((await e.take(1))[0].content, /stopped from the panel/);
     await hub2Exit;
+    const lost = e.system.filter((x) => x.includes('lost the connection')).length; // one, from the restart above
+    await until(() => e.system.some((x) => x.includes('was shut down')), 'the shutdown notice');
+    await sleep(300);
+    assert.equal(e.system.filter((x) => x.includes('lost the connection')).length, lost); // no reconnect attempts
 
     console.log('ok');
   } finally {
-    for (const x of [a, b, c, d, e, ...procs.map((p) => ({ p }))]) x.p.kill();
+    for (const x of [a, b, c, d, e, f, ...procs.map((p) => ({ p }))]) x.p.kill();
     hub.kill();
     hub2?.kill();
     try {
