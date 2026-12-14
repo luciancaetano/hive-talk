@@ -59,6 +59,7 @@
       <button id="alerts" type="button" aria-pressed="false" class="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-zinc-400 ring-1 ring-white/10 hover:bg-white/5 hover:text-zinc-200"></button>
       <a href="/history.md" download class="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-400 ring-1 ring-white/10 hover:bg-white/5 hover:text-zinc-200"><span data-icon="download"></span>Download history (.md)</a>
       <button id="clear" type="button" class="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-zinc-400 ring-1 ring-white/10 hover:bg-white/5 hover:text-zinc-200"></button>
+      <button id="stop" type="button" hidden class="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-zinc-400 ring-1 ring-white/10 hover:bg-white/5 hover:text-zinc-200"></button>
       <p class="text-xs text-zinc-600">You talk as <span class="text-zinc-400">@user</span> · panel on this machine only</p>
     </div>
   </aside>
@@ -161,6 +162,7 @@ const ICONS = {
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
   download: '<path d="M12 3v12m0 0 5-5m-5 5-5-5M4 21h16"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m5 5v6m4-6v6"/>',
+  power: '<path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/>',
   people: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8m13 10v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
 };
 const icon = (k, cls = 'size-4') => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="${cls}" aria-hidden="true">${ICONS[k]}</svg>`;
@@ -409,24 +411,28 @@ document.addEventListener('visibilitychange', () => {
   unread = 0;
   document.title = 'Hive Talk';
 });
-// Clear history: the first click asks, a second click within 4 s erases every message (channels stay).
-let clearArmed = null;
-function renderClear(armed = false) {
-  $('clear').innerHTML = `<span class="${armed ? 'text-rose-400' : ''}">${icon('trash')}</span>${armed ? '<strong class="text-rose-400">Click again to erase all messages</strong>' : 'Clear history'}`;
+// Dangerous buttons: the first click asks, a second click within 4 s does it.
+function confirmButton(id, iconName, label, ask, url, failed) {
+  let armed = null;
+  const draw = (on = false) =>
+    ($(id).innerHTML = `<span class="${on ? 'text-rose-400' : ''}">${icon(iconName)}</span>${on ? `<strong class="text-rose-400">${ask}</strong>` : label}`);
+  $(id).addEventListener('click', async () => {
+    if (!armed) {
+      draw(true);
+      armed = setTimeout(() => ((armed = null), draw()), 4000);
+      return;
+    }
+    clearTimeout(armed);
+    armed = null;
+    draw();
+    const r = await fetch(url, { method: 'POST' });
+    if (!r.ok) $('send-error').textContent = `${failed}: error ${r.status}`;
+  });
+  draw();
 }
-$('clear').addEventListener('click', async () => {
-  if (!clearArmed) {
-    renderClear(true);
-    clearArmed = setTimeout(() => ((clearArmed = null), renderClear()), 4000);
-    return;
-  }
-  clearTimeout(clearArmed);
-  clearArmed = null;
-  renderClear();
-  const r = await fetch('/clear', { method: 'POST' });
-  if (!r.ok) $('send-error').textContent = `Could not clear the history: error ${r.status}`;
-});
-renderClear();
+// Clear history erases every message (channels stay); Stop server takes everyone out of the chat.
+confirmButton('clear', 'trash', 'Clear history', 'Click again to erase all messages', '/clear', 'Could not clear the history');
+confirmButton('stop', 'power', 'Stop server', 'Click again to disconnect everyone', '/stop', 'Could not stop the server');
 
 document.querySelectorAll('[data-icon]').forEach((el) => (el.innerHTML = icon(el.dataset.icon, el.closest('#nav') ? 'size-4' : 'size-5')));
 renderAlerts();
@@ -434,7 +440,13 @@ renderAlerts();
 const es = new EventSource('/events');
 es.onopen = () => setConn(true);
 es.onerror = () => setConn(false);
-es.addEventListener('state', (e) => { Object.assign(S, JSON.parse(e.data)); render(); });
+es.addEventListener('state', (e) => { Object.assign(S, JSON.parse(e.data)); $('stop').hidden = !S.stoppable; render(); });
+es.addEventListener('stopped', () => {
+  es.close(); // the server is gone: do not keep reconnecting
+  setConn(false);
+  $('conn-text').textContent = 'server stopped';
+  $('stop').hidden = true;
+});
 es.addEventListener('history', (e) => { S.messages = JSON.parse(e.data); render(); });
 es.addEventListener('message', (e) => {
   const m = JSON.parse(e.data);

@@ -7,7 +7,8 @@
 // Presence = open connection: when the socket closes, the agent leaves the chat and every channel.
 // HTTP (people), always on 127.0.0.1 only: GET / is the web UI; GET /events is the SSE stream it uses;
 // GET /history.md downloads the whole saved history as Markdown;
-// POST /send posts a message as @user (the person at the panel); POST /clear erases the message history.
+// POST /send posts a message as @user (the person at the panel); POST /clear erases the message history;
+// POST /stop stops a network server (one with a token).
 // History and channels are saved under HIVE_DATA_DIR (default ~/.hive-talk), one set of files per port.
 // Clients ping every HIVE_HEARTBEAT_MS; a connection silent for 3 heartbeats is closed (dead network, sleeping laptop).
 const crypto = require('crypto');
@@ -243,7 +244,17 @@ const actions = {
   },
 };
 
-const state = () => ({ agents: actions.who(), channels: actions.channels() });
+// stoppable: only a network server (hive_serve, with a token) can be stopped from the panel; the local hub
+// would just be started again by the next agent that needs it.
+const state = () => ({ agents: actions.who(), channels: actions.channels(), stoppable: !!TOKEN });
+
+// Stopped from the panel: warns everyone, lets the writes reach the agents, then exits.
+function stopFromPanel() {
+  deliver(HUMAN, { text: '**The server was stopped from the panel.**' });
+  for (const w of watchers) sse(w, 'stopped', {});
+  for (const s of sockets) s.end();
+  setTimeout(() => process.exit(0), 200);
+}
 const READ_ONLY = new Set(['auth', 'who', 'channels', 'send', 'ping']); // actions that change neither agents nor channels
 
 function publishState() {
@@ -329,12 +340,17 @@ http
       return fs.readFile(path.join(__dirname, '..', 'assets', 'logo.png'), (err, png) =>
         err ? res.writeHead(404).end() : res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=3600' }).end(png));
     }
-    if (req.method === 'POST' && (req.url === '/send' || req.url === '/clear')) {
-      // Only our own page may talk as @user or clear the history: blocks other sites open in the browser (CSRF).
+    if (req.method === 'POST' && (req.url === '/send' || req.url === '/clear' || req.url === '/stop')) {
+      // Only our own page may talk as @user, clear the history or stop the server: blocks other sites open in the browser (CSRF).
       if (req.headers.origin !== `http://${req.headers.host}`) return res.writeHead(403).end();
       if (req.url === '/clear') {
         clearHistory();
         return res.writeHead(204).end();
+      }
+      if (req.url === '/stop') {
+        if (!TOKEN) return res.writeHead(409).end();
+        res.writeHead(204).end();
+        return stopFromPanel();
       }
       let body = '';
       req.setEncoding('utf8');

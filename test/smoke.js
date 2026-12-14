@@ -75,10 +75,11 @@ function mcpClient() {
   const d = mcpClient();
   const e = mcpClient();
   let servedPid, hub2;
+  const procs = []; // monitor.js processes
   try {
     const init = (await a.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } })).result;
     assert.deepEqual(init.capabilities.experimental, { 'claude/channel': {} });
-    assert.equal((await a.rpc('tools/list')).result.tools.length, 13);
+    assert.equal((await a.rpc('tools/list')).result.tools.length, 14);
 
     assert((await a.raw('hive_send', { text: 'hi' })).isError); // before join
     const noJob = await b.raw('hive_join', { id: 'b', description: 'B', role: 'frontend' });
@@ -194,6 +195,34 @@ function mcpClient() {
     await sleep(100);
     for (const x of [a, b, c]) assert.equal(x.pushed.length, 0);
 
+    // monitor (fallback without channels): prints what the agent receives; what arrives with no monitor waits for the next one
+    const [, script, mPort, mKey] = (await a.call('hive_monitor')).match(/node "([^"]+)" (\d+) ([0-9a-f]{32})/);
+    const monitor = (key = mKey) => {
+      const p = spawn(process.execPath, [script, mPort, key]);
+      p.out = '';
+      p.stdout.on('data', (dt) => (p.out += dt));
+      procs.push(p);
+      return p;
+    };
+    const m1 = monitor();
+    await until(() => m1.out.includes('monitor connected'), 'the monitor to connect');
+    await until(() => m1.out.includes('good morning, team'), 'the backlog a never read with hive_read');
+    await b.call('hive_send', { text: 'for the monitor', to: 'a' });
+    await until(() => m1.out.includes('for the monitor'), 'the monitor to print the message');
+    assert.match(m1.out, /<hive-talk from="b" kind="direct" seq="\d+">\n\*\*@b\*\* · direct to you · [^\n]*\n\nfor the monitor\n<\/hive-talk>\n$/);
+    await a.take(1); // the channel push still happens
+    m1.kill();
+    await sleep(200);
+    await b.call('hive_send', { text: 'while re-arming', to: 'a' });
+    await a.take(1);
+    const m2 = monitor();
+    await until(() => m2.out.includes('while re-arming'), 'the kept message on the new monitor');
+    assert.equal(await a.call('hive_read'), 'No new messages.'); // the monitor took them: no second copy
+    const wrongKey = monitor('bad');
+    await new Promise((r) => wrongKey.on('exit', r));
+    assert.match(wrongKey.out, /wrong monitor key/);
+    m2.kill();
+
     // dropped connection = left the chat and its channels
     c.p.kill();
     await sleep(200);
@@ -276,9 +305,20 @@ function mcpClient() {
     });
     assert.equal(noAuth.error, 'not authenticated: send the token');
 
+    // stop from the panel: network server only, our own page only; warns the agents, then the process exits
+    const web2 = `http://127.0.0.1:${servedPort + 1}`;
+    const stop = (url, origin) => fetch(`${url}/stop`, { method: 'POST', headers: { origin } });
+    assert.match(await sseUntil(web2, 'event: history'), /"stoppable":true/);
+    assert.equal((await stop(web, web)).status, 409); // the local hub: the next agent would just start it again
+    assert.equal((await stop(web2, 'http://evil.example')).status, 403);
+    const hub2Exit = new Promise((r) => hub2.once('exit', r));
+    assert.equal((await stop(web2, web2)).status, 204);
+    assert.match((await e.take(1))[0].content, /stopped from the panel/);
+    await hub2Exit;
+
     console.log('ok');
   } finally {
-    for (const x of [a, b, c, d, e]) x.p.kill();
+    for (const x of [a, b, c, d, e, ...procs.map((p) => ({ p }))]) x.p.kill();
     hub.kill();
     hub2?.kill();
     try {

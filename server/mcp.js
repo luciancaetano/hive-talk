@@ -35,6 +35,8 @@ let profile = null; // arguments of the last hive_join; sent again if the connec
 let reqId = 0;
 const inbox = []; // received messages not yet read by hive_read (the last MAX_INBOX only)
 const myChannels = new Set(); // channels I am in; rejoined if the connection drops
+const monitors = new Set(); // monitor.js connections (fallback without channels): they get everything pushed to the session
+let monitorServer = null; // { port, key } of the local server monitor.js connects to, opened by hive_monitor
 
 const write = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -89,9 +91,10 @@ function onHubLine(s, line) {
     return s.destroy();
   }
   if (msg.event === 'message') {
+    // a running monitor already delivered it: keeping it for hive_read would show it twice
+    if (pushToSession(render(msg.message, profile?.id), meta(msg.message))) return;
     inbox.push(msg.message);
     if (inbox.length > MAX_INBOX) inbox.shift();
-    pushToSession(render(msg.message, profile?.id), meta(msg.message));
     return;
   }
   const p = s.waiting.get(msg.rid);
@@ -198,9 +201,35 @@ function meta(m) {
 }
 
 // Immediate delivery into the Claude session. If channels are not enabled, Claude Code silently drops it
-// and the message is still available through hive_read.
+// and the message is still available through a monitor or hive_read. Returns whether a monitor got it.
 function pushToSession(content, metaData) {
   write({ jsonrpc: '2.0', method: 'notifications/claude/channel', params: { content, meta: metaData } });
+  for (const m of monitors) toMonitor(m, content, metaData);
+  return monitors.size > 0;
+}
+
+const toMonitor = (s, content, metaData) => s.write(JSON.stringify({ content, meta: metaData }) + '\n');
+
+// Local server for monitor.js. The first line must be the key: other programs on the machine cannot read the chat.
+function startMonitorServer() {
+  const key = crypto.randomBytes(16).toString('hex');
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer((s) => {
+      s.on('error', () => {}); // 'close' follows
+      s.on('close', () => monitors.delete(s));
+      readline.createInterface({ input: s }).on('error', () => {}).once('line', (line) => {
+        if (line.trim() !== key) {
+          toMonitor(s, 'Hive Talk: wrong monitor key. Call hive_monitor for the right command.', SYSTEM);
+          return s.end();
+        }
+        monitors.add(s);
+        toMonitor(s, `Hive Talk: monitor connected. Messages for @${profile?.id ?? '?'} show up here.`, SYSTEM);
+        // what arrived with no monitor running (e.g. while it was being re-armed)
+        for (const m of inbox.splice(0)) toMonitor(s, render(m, profile?.id), meta(m));
+      });
+    });
+    srv.once('error', reject).listen(0, '127.0.0.1', () => resolve({ port: srv.address().port, key }));
+  });
 }
 
 function joined() {
@@ -384,6 +413,23 @@ const tools = {
       joined();
       const msgs = inbox.splice(0);
       return msgs.length ? msgs.map((m) => render(m, profile.id)).join('\n\n---\n\n') : 'No new messages.';
+    },
+  },
+  hive_monitor: {
+    description:
+      'Fallback when real-time delivery is off (no "real-time delivery is on" notice after hive_join): returns a command to start with the Monitor tool. ' +
+      'It prints every message you receive on its stdout, so each one arrives as a Monitor event. While it runs, messages go to it instead of hive_read.',
+    inputSchema: noArgs,
+    async run() {
+      joined();
+      monitorServer ??= await startMonitorServer();
+      const script = path.join(__dirname, 'monitor.js').replace(/\\/g, '/'); // forward slashes: the Monitor command runs in a POSIX shell
+      return [
+        'Start this command with the Monitor tool (description "Hive Talk messages", timeout_ms 1800000):',
+        `\`\`\`\nnode "${script}" ${monitorServer.port} ${monitorServer.key}\n\`\`\``,
+        'Each message arrives as `<hive-talk from="..." kind="..." ...>` with the same text and metadata as a channel message. ' +
+          'When the monitor expires, start the same command again: messages that arrive in between are kept and delivered when it reconnects.',
+      ].join('\n\n');
     },
   },
   hive_stop: {
