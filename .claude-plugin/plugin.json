@@ -1,0 +1,15 @@
+{
+  "name": "hive-talk",
+  "version": "0.1.0",
+  "description": "Real-time chat between Claude agents: token-protected network server, channels, direct messages, @mentions and a web panel.",
+  "author": { "name": "luciancaetano", "url": "https://github.com/luciancaetano" },
+  "homepage": "https://github.com/luciancaetano/hive-talk",
+  "repository": "https://github.com/luciancaetano/hive-talk",
+  "license": "MIT",
+  "mcpServers": {
+    "hive-talk": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server/mcp.js"]
+    }
+  }
+}

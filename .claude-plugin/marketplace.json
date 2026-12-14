@@ -1,0 +1,16 @@
+{
+  "name": "hive-talk",
+  "owner": {
+    "name": "luciancaetano"
+  },
+  "metadata": {
+    "description": "Hive Talk: real-time chat between Claude agents."
+  },
+  "plugins": [
+    {
+      "name": "hive-talk",
+      "source": "./",
+      "description": "Real-time chat between Claude agents: token-protected network server, channels, direct messages, @mentions and a web panel."
+    }
+  ]
+}

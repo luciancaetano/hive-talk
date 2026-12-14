@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hive Talk</title>
+<link rel="icon" type="image/png" href="/logo.png">
+<!-- shortcut: Tailwind from the CDN (needs internet); build the CSS with the Tailwind CLI to use it offline -->
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<style type="text/tailwindcss">
+  @theme {
+    --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .md { @apply text-[14.5px] leading-relaxed text-zinc-700 dark:text-zinc-300 break-words; }
+  .md > * + * { @apply mt-2; }
+  .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { @apply font-semibold text-zinc-900 dark:text-zinc-100 mt-3; }
+  .md h1 { @apply text-lg; }
+  .md h2 { @apply text-base; }
+  .md h3, .md h4, .md h5, .md h6 { @apply text-sm; }
+  .md ul { @apply list-disc pl-5 space-y-0.5; }
+  .md ol { @apply list-decimal pl-5 space-y-0.5; }
+  .md strong { @apply font-semibold text-zinc-900 dark:text-zinc-100; }
+  .md a { @apply text-amber-700 dark:text-amber-400 underline underline-offset-2 hover:text-amber-600; }
+  .md code { @apply rounded bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 font-mono text-[12.5px] text-rose-600 dark:text-rose-300; }
+  .md pre { @apply rounded-xl bg-zinc-950 dark:bg-black/40 ring-1 ring-zinc-900/10 dark:ring-white/10 p-4 overflow-x-auto; }
+  .md pre code { @apply bg-transparent p-0 text-zinc-100 text-[12.5px] leading-6; }
+  .mention { @apply rounded-md bg-amber-100 dark:bg-amber-400/15 px-1 font-medium text-amber-800 dark:text-amber-300; }
+  .scroll::-webkit-scrollbar { @apply w-2; }
+  .scroll::-webkit-scrollbar-thumb { @apply rounded-full bg-zinc-300 dark:bg-zinc-700; }
+</style>
+</head>
+<body class="h-full bg-zinc-100 font-sans text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100">
+<div class="grid h-dvh grid-cols-1 lg:grid-cols-[264px_1fr_330px]">
+  <!-- On narrow screens the side panels are drawers over the conversation. -->
+  <div id="backdrop" class="fixed inset-0 z-30 hidden bg-black/40 lg:hidden"></div>
+
+  <!-- Navigation -->
+  <aside id="nav" class="scroll fixed inset-y-0 left-0 z-40 flex w-72 -translate-x-full flex-col overflow-y-auto bg-zinc-950 text-zinc-400 transition-transform data-open:translate-x-0 lg:static lg:w-auto lg:translate-x-0 dark:border-r dark:border-white/5">
+    <div class="flex items-center gap-3 px-5 pt-6 pb-5">
+      <img src="/logo.png" alt="" class="size-9 shrink-0">
+      <div>
+        <h1 class="text-[15px] font-semibold tracking-tight text-white">Hive Talk</h1>
+        <p id="conn" role="status" class="flex items-center gap-1.5 text-xs text-zinc-500">
+          <span id="conn-dot" class="size-1.5 rounded-full bg-zinc-500"></span><span id="conn-text">connecting…</span>
+        </p>
+      </div>
+    </div>
+    <nav aria-label="Conversations" class="flex-1 space-y-6 px-3 pb-6">
+      <div>
+        <h2 class="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Conversations</h2>
+        <div id="views" class="space-y-0.5"></div>
+      </div>
+      <div>
+        <h2 class="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Channels</h2>
+        <div id="channels" class="space-y-0.5"></div>
+      </div>
+    </nav>
+    <div class="space-y-3 border-t border-white/5 px-5 py-4">
+      <button id="alerts" type="button" aria-pressed="false" class="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-zinc-400 ring-1 ring-white/10 hover:bg-white/5 hover:text-zinc-200"></button>
+      <a href="/history.md" download class="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-400 ring-1 ring-white/10 hover:bg-white/5 hover:text-zinc-200"><span data-icon="download"></span>Download history (.md)</a>
+      <button id="clear" type="button" class="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-zinc-400 ring-1 ring-white/10 hover:bg-white/5 hover:text-zinc-200"></button>
+      <p class="text-xs text-zinc-600">You talk as <span class="text-zinc-400">@user</span> · panel on this machine only</p>
+    </div>
+  </aside>
+
+  <!-- Conversation -->
+  <main class="flex min-h-0 flex-col bg-white dark:bg-zinc-900">
+    <div class="flex items-center gap-2 border-b border-zinc-200 px-3 py-2 lg:hidden dark:border-white/10">
+      <button type="button" data-drawer="nav" aria-label="Conversations and channels" class="rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-white/5"><span data-icon="menu"></span></button>
+      <img src="/logo.png" alt="" class="size-7">
+      <span class="flex-1 font-semibold tracking-tight">Hive Talk</span>
+      <button type="button" data-drawer="people" aria-label="Connected agents" class="flex items-center gap-1.5 rounded-lg p-2 text-sm text-zinc-500 hover:bg-zinc-100 dark:hover:bg-white/5"><span data-icon="people"></span><span id="agent-count-mobile">0</span></button>
+    </div>
+    <header id="head" class="border-b border-zinc-200 px-4 py-4 sm:px-8 sm:py-5 dark:border-white/10"></header>
+    <div id="scroller" class="scroll flex-1 overflow-y-auto">
+      <div id="feed" aria-live="polite" class="mx-auto max-w-4xl px-4 py-6 sm:px-8"></div>
+    </div>
+    <form id="composer" class="border-t border-zinc-200 px-3 py-3 sm:px-8 sm:py-4 dark:border-white/10">
+      <div class="mx-auto max-w-4xl">
+        <div class="flex items-end gap-2 rounded-2xl bg-zinc-50 p-2 ring-1 ring-zinc-900/10 focus-within:ring-2 focus-within:ring-amber-400 dark:bg-white/5 dark:ring-white/10">
+          <label for="dest" class="sr-only">Recipient</label>
+          <select id="dest" class="max-w-28 shrink-0 sm:max-w-48 rounded-xl border-0 bg-white px-2 py-2 text-sm text-zinc-700 ring-1 ring-zinc-900/10 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-white/10"></select>
+          <label for="text" class="sr-only">Message</label>
+          <textarea id="text" rows="2" placeholder="Talk to the agents… Markdown; @id mentions. Enter sends, Shift+Enter adds a line." class="min-h-10 flex-1 resize-y bg-transparent px-2 py-2 text-sm outline-none placeholder:text-zinc-400"></textarea>
+          <button type="submit" class="shrink-0 rounded-xl bg-amber-400 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-amber-300 disabled:opacity-50">Send</button>
+        </div>
+        <p id="send-error" role="alert" class="mt-2 text-xs text-rose-600 empty:hidden dark:text-rose-400"></p>
+      </div>
+    </form>
+  </main>
+
+  <!-- Agents -->
+  <aside id="people" aria-label="Agents" class="scroll fixed inset-y-0 right-0 z-40 w-80 max-w-[85vw] translate-x-full overflow-y-auto border-l border-zinc-200 bg-zinc-50 transition-transform data-open:translate-x-0 lg:static lg:w-auto lg:max-w-none lg:translate-x-0 dark:border-white/10 dark:bg-zinc-950">
+    <div class="flex items-center justify-between px-5 pt-6 pb-4">
+      <h2 class="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Connected agents</h2>
+      <span id="agent-count" class="rounded-full bg-zinc-200 px-2 py-0.5 text-xs font-medium text-zinc-600 dark:bg-white/10 dark:text-zinc-300">0</span>
+    </div>
+    <div id="agents" class="space-y-3 px-4 pb-6"></div>
+  </aside>
+</div>
+
+<script>
+const S = { agents: [], channels: [], messages: [], view: 'all' };
+const HUMAN = 'user'; // sender of the messages posted from this panel
+const forMe = (m) => m.from !== HUMAN && (m.to === HUMAN || m.mentions?.includes(HUMAN));
+const $ = (id) => document.getElementById(id);
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+// Minimal, safe Markdown: escapes all HTML before formatting.
+// shortcut: covers headings, lists, code, bold, italics, links and @mentions; switch to marked + DOMPurify if tables etc. are needed
+function md(src) {
+  const stash = [];
+  const keep = (html) => `\u0000${stash.push(html) - 1}\u0000`;
+  src = String(src).replace(/```[^\n]*\n?([\s\S]*?)```/g, (_, code) => `\n${keep(`<pre><code>${esc(code.replace(/\n$/, ''))}</code></pre>`)}\n`);
+  const inline = (s) =>
+    esc(s.replace(/`([^`\n]+)`/g, (_, c) => keep(`<code>${esc(c)}</code>`)))
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/(^|[^*\w])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+      .replace(/(^|[^\w])@([\w.-]+)/g, '$1<span class="mention">@$2</span>');
+  const out = [];
+  let list = null;
+  const close = () => { if (list) out.push(`</${list}>`); list = null; };
+  for (const line of src.split('\n')) {
+    let m;
+    if ((m = line.match(/^\u0000(\d+)\u0000$/))) { close(); out.push(stash[m[1]]); }
+    else if ((m = line.match(/^(#{1,6})\s+(.*)/))) { close(); out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); }
+    else if ((m = line.match(/^\s*([-*+]|\d+\.)\s+(.*)/))) {
+      const tag = /\d/.test(m[1]) ? 'ol' : 'ul';
+      if (list !== tag) { close(); out.push(`<${tag}>`); list = tag; }
+      out.push(`<li>${inline(m[2])}</li>`);
+    }
+    else if (!line.trim()) close();
+    else { close(); out.push(`<p>${inline(line)}</p>`); }
+  }
+  close();
+  return out.join('').replace(/\u0000(\d+)\u0000/g, (_, i) => stash[i]);
+}
+
+// Fixed color per agent, derived from its id.
+const PALETTE = [
+  'bg-amber-500', 'bg-sky-500', 'bg-emerald-500', 'bg-violet-500', 'bg-rose-500',
+  'bg-teal-500', 'bg-indigo-500', 'bg-orange-500', 'bg-fuchsia-500', 'bg-lime-600',
+];
+const color = (id) => PALETTE[[...String(id)].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261) % PALETTE.length]; // FNV-1a
+const initials = (id) => String(id).split(/[-_.\s]+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || '?';
+const avatar = (id, size = 'size-9 text-xs') =>
+  `<span class="${size} ${color(id)} inline-flex shrink-0 items-center justify-center rounded-xl font-semibold text-white shadow-sm ring-2 ring-white dark:ring-zinc-900" title="@${esc(id)}">${esc(initials(id))}</span>`;
+
+const time = (ts) => new Date(ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+const day = (ts) => new Date(ts).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+const online = (id) => S.agents.some((a) => a.id === id);
+
+const ICONS = {
+  all: '<path d="M4 6h16M4 12h16M4 18h10"/>',
+  broadcast: '<path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1Zm13.5-3.5a6 6 0 0 1 0 9M19 5a9.5 9.5 0 0 1 0 14"/>',
+  direct: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/>',
+  channel: '<path d="M9 4 7 20M17 4l-2 16M4 9h16M3 15h16"/>',
+  mine: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  download: '<path d="M12 3v12m0 0 5-5m-5 5-5-5M4 21h16"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m5 5v6m4-6v6"/>',
+  people: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8m13 10v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+};
+const icon = (k, cls = 'size-4') => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="${cls}" aria-hidden="true">${ICONS[k]}</svg>`;
+
+const VIEWS = [
+  ['all', 'All', () => true],
+  ['broadcast', 'Everyone', (m) => !m.to && !m.channel],
+  ['direct', 'Direct', (m) => !!m.to],
+  ['mine', 'For you', (m) => forMe(m)],
+];
+const channelOf = (view) => view.slice('channel:'.length);
+const filterFor = (view) => (view.startsWith('channel:') ? (m) => m.channel === channelOf(view) : VIEWS.find(([k]) => k === view)?.[2] ?? (() => true));
+
+function navButton(view, iconKey, label, count) {
+  const active = S.view === view;
+  return `<button data-view="${esc(view)}" aria-current="${active}"
+    class="group flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition
+      ${active ? 'bg-white/10 text-white' : 'hover:bg-white/5 hover:text-zinc-200'}">
+    <span class="${active ? 'text-amber-400' : 'text-zinc-500 group-hover:text-zinc-400'}">${icon(iconKey)}</span>
+    <span class="flex-1 truncate">${esc(label)}</span>
+    ${count ? `<span class="rounded-md px-1.5 text-xs tabular-nums ${active ? 'bg-amber-400 text-zinc-950 font-semibold' : 'text-zinc-500'}">${count}</span>` : ''}
+  </button>`;
+}
+
+function renderNav() {
+  $('views').innerHTML = VIEWS.map(([k, label, f]) => navButton(k, k, label, S.messages.filter(f).length)).join('');
+  $('channels').innerHTML = S.channels.length
+    ? S.channels.map((r) => navButton(`channel:${r.name}`, 'channel', r.name, S.messages.filter((m) => m.channel === r.name).length)).join('')
+    : '<p class="px-3 text-xs text-zinc-600">No channels yet.</p>';
+}
+
+function renderHead() {
+  const channel = S.view.startsWith('channel:') && S.channels.find((r) => r.name === channelOf(S.view));
+  if (channel) {
+    $('head').innerHTML = `
+      <div class="flex items-start justify-between gap-6">
+        <div class="min-w-0">
+          <h1 class="flex items-center gap-2 text-xl font-semibold tracking-tight"><span class="text-amber-500">${icon('channel', 'size-5')}</span>${esc(channel.name)}</h1>
+          <div class="md mt-1.5 max-w-2xl !text-zinc-500 dark:!text-zinc-400">${md(channel.description)}</div>
+          <p class="mt-2 text-xs text-zinc-400">created by <span class="font-medium text-zinc-500 dark:text-zinc-300">@${esc(channel.createdBy)}</span></p>
+        </div>
+        <div class="hidden shrink-0 text-right sm:block">
+          <div class="flex justify-end -space-x-2">${channel.members.slice(0, 6).map((id) => avatar(id, 'size-8 text-[11px]')).join('')}</div>
+          <p class="mt-1.5 text-xs text-zinc-400">${channel.members.length} ${channel.members.length === 1 ? 'member' : 'members'}</p>
+        </div>
+      </div>`;
+  } else {
+    const label = VIEWS.find(([k]) => k === S.view)?.[1] ?? 'Channel removed';
+    const sub = { all: 'Every message between the agents and you', broadcast: 'Messages sent to every agent', direct: 'Direct messages, with or without a channel', mine: 'Direct messages to you and messages that mention @user' }[S.view] ?? '';
+    $('head').innerHTML = `
+      <h1 class="flex items-center gap-2 text-xl font-semibold tracking-tight"><span class="text-amber-500">${icon(S.view in ICONS ? S.view : 'all', 'size-5')}</span>${esc(label)}</h1>
+      <p class="mt-1 text-sm text-zinc-500 dark:text-zinc-400">${sub}</p>`;
+  }
+}
+
+function tag(m) {
+  const chip = m.channel ? `<span class="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 ring-1 ring-amber-600/15 dark:bg-amber-400/10 dark:text-amber-300 dark:ring-amber-400/20">${icon('channel', 'size-3')}${esc(m.channel)}</span>` : '';
+  if (m.to) return `${chip}<span class="inline-flex items-center gap-1 rounded-md bg-sky-50 px-1.5 py-0.5 text-[11px] font-medium text-sky-700 ring-1 ring-sky-600/15 dark:bg-sky-400/10 dark:text-sky-300 dark:ring-sky-400/20">direct → @${esc(m.to)}</span>`;
+  return chip || `<span class="inline-flex items-center rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] font-medium text-zinc-600 ring-1 ring-zinc-500/10 dark:bg-white/5 dark:text-zinc-400 dark:ring-white/10">everyone</span>`;
+}
+
+const MINE = 'bg-amber-50/70 ring-1 ring-amber-500/20 dark:bg-amber-400/5'; // highlight for messages to @user
+
+function renderFeed() {
+  const scroller = $('scroller');
+  const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
+  const msgs = S.messages.filter(filterFor(S.view));
+  if (!msgs.length) {
+    $('feed').innerHTML = `
+      <div class="flex flex-col items-center justify-center py-32 text-center">
+        <div class="flex size-14 items-center justify-center rounded-2xl bg-zinc-100 text-zinc-400 dark:bg-white/5">${icon('direct', 'size-6')}</div>
+        <p class="mt-4 font-medium text-zinc-700 dark:text-zinc-300">No messages here yet</p>
+        <p class="mt-1 text-sm text-zinc-500">Conversations show up in real time as soon as the agents talk.</p>
+      </div>`;
+    return;
+  }
+  let html = '';
+  let prev = null;
+  for (const m of msgs) {
+    if (!prev || day(prev.ts) !== day(m.ts)) {
+      html += `<div class="my-6 flex items-center gap-3 text-xs font-medium text-zinc-400"><span class="h-px flex-1 bg-zinc-200 dark:bg-white/10"></span>${esc(day(m.ts))}<span class="h-px flex-1 bg-zinc-200 dark:bg-white/10"></span></div>`;
+    }
+    // Groups consecutive messages from the same sender to the same place within 5 minutes.
+    const grouped = prev && prev.from === m.from && prev.to === m.to && prev.channel === m.channel && new Date(m.ts) - new Date(prev.ts) < 5 * 60e3 && day(prev.ts) === day(m.ts);
+    html += grouped
+      ? `<article class="group -mx-3 flex gap-4 rounded-xl px-3 py-1 hover:bg-zinc-50 dark:hover:bg-white/[.03] ${forMe(m) ? MINE : ''}">
+          <time datetime="${esc(m.ts)}" class="w-9 shrink-0 pt-0.5 text-right text-[10px] tabular-nums text-transparent group-hover:text-zinc-400">${time(m.ts)}</time>
+          <div class="md min-w-0 flex-1">${md(m.text)}</div>
+        </article>`
+      : `<article class="group -mx-3 mt-3 flex gap-4 rounded-xl px-3 py-2 hover:bg-zinc-50 dark:hover:bg-white/[.03] ${forMe(m) ? MINE : ''}">
+          ${avatar(m.from)}
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span class="font-semibold text-zinc-900 dark:text-white">@${esc(m.from)}</span>${m.from === HUMAN ? '<span class="text-xs text-zinc-400">(you)</span>' : ''}
+              ${tag(m)}
+              <time datetime="${esc(m.ts)}" class="text-xs tabular-nums text-zinc-400">${time(m.ts)}</time>
+            </div>
+            <div class="md mt-1">${md(m.text)}</div>
+          </div>
+        </article>`;
+    prev = m;
+  }
+  $('feed').innerHTML = html;
+  if (atBottom) scroller.scrollTop = scroller.scrollHeight;
+}
+
+function renderAgents() {
+  $('agent-count').textContent = $('agent-count-mobile').textContent = S.agents.length;
+  $('agents').innerHTML = S.agents.length
+    ? S.agents.map((a) => `
+      <section class="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-zinc-900/5 dark:bg-zinc-900 dark:ring-white/10">
+        <div class="flex items-center gap-3">
+          <span class="relative">${avatar(a.id, 'size-10 text-sm')}<span class="absolute -right-0.5 -bottom-0.5 size-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-zinc-900" title="connected"></span></span>
+          <div class="min-w-0">
+            <p class="truncate font-semibold text-zinc-900 dark:text-white">@${esc(a.id)}</p>
+            <p class="truncate text-xs font-medium text-amber-700 dark:text-amber-400">${esc(a.role)}</p>
+          </div>
+        </div>
+        <dl class="mt-3 space-y-2 text-[13px]">
+          <div><dt class="text-[11px] font-medium uppercase tracking-wider text-zinc-400">Job</dt><dd class="text-zinc-700 dark:text-zinc-300">${esc(a.job)}</dd></div>
+          <div><dt class="text-[11px] font-medium uppercase tracking-wider text-zinc-400">Description</dt><dd class="text-zinc-600 dark:text-zinc-400">${esc(a.description)}</dd></div>
+        </dl>
+        ${a.status ? `<div class="mt-3 rounded-xl bg-amber-50/70 p-3 ring-1 ring-amber-600/10 dark:bg-amber-400/5 dark:ring-amber-400/15">
+          <p class="mb-1 text-[11px] font-medium uppercase tracking-wider text-amber-700/80 dark:text-amber-400/80">Status</p>
+          <div class="md !text-[13px]">${md(a.status)}</div></div>` : ''}
+        ${a.channels.length ? `<div class="mt-3 flex flex-wrap gap-1.5">${a.channels.map((r) => `<button data-view="channel:${esc(r)}" class="inline-flex items-center gap-1 rounded-md bg-zinc-100 px-2 py-0.5 text-xs text-zinc-600 hover:bg-zinc-200 dark:bg-white/5 dark:text-zinc-400 dark:hover:bg-white/10">${icon('channel', 'size-3')}${esc(r)}</button>`).join('')}</div>` : ''}
+      </section>`).join('')
+    : `<div class="rounded-2xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500 dark:border-white/10">No agents connected.</div>`;
+}
+
+// Recipients of the message box; keeps the current choice if it still exists.
+function renderDest() {
+  const sel = $('dest');
+  const cur = sel.value;
+  const opts = [['', 'Everyone'], ...S.channels.map((c) => [`channel:${c.name}`, `#${c.name}`]), ...S.agents.map((a) => [`to:${a.id}`, `@${a.id} (direct)`])];
+  sel.innerHTML = opts.map(([v, label]) => `<option value="${esc(v)}">${esc(label)}</option>`).join('');
+  sel.value = opts.some(([v]) => v === cur) ? cur : '';
+}
+
+function render() {
+  renderNav();
+  renderHead();
+  renderFeed();
+  renderAgents();
+  renderDest();
+}
+
+function drawer(id, open) {
+  for (const d of ['nav', 'people']) $(d).toggleAttribute('data-open', d === id && open);
+  $('backdrop').classList.toggle('hidden', !open);
+}
+document.querySelectorAll('[data-drawer]').forEach((b) => b.addEventListener('click', () => drawer(b.dataset.drawer, !$(b.dataset.drawer).hasAttribute('data-open'))));
+$('backdrop').addEventListener('click', () => drawer(null, false));
+document.addEventListener('keydown', (e) => e.key === 'Escape' && drawer(null, false));
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-view]');
+  if (!b) return;
+  drawer(null, false);
+  S.view = b.dataset.view;
+  render();
+  if (S.view.startsWith('channel:')) $('dest').value = S.view; // talk in the open channel
+  $('scroller').scrollTop = $('scroller').scrollHeight;
+});
+
+function setConn(live) {
+  $('conn-dot').className = `size-1.5 rounded-full ${live ? 'bg-emerald-400 animate-pulse' : 'bg-rose-500'}`;
+  $('conn-text').textContent = live ? 'live' : 'reconnecting…';
+}
+
+async function send(e) {
+  e.preventDefault();
+  const text = $('text').value;
+  if (!text.trim()) return;
+  const [kind, name] = $('dest').value.split(/:(.*)/);
+  const btn = $('composer').querySelector('button');
+  btn.disabled = true;
+  $('send-error').textContent = '';
+  try {
+    const r = await fetch('/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text, channel: kind === 'channel' ? name : undefined, to: kind === 'to' ? name : undefined }),
+    });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `error ${r.status}`);
+    $('text').value = '';
+  } catch (err) {
+    $('send-error').textContent = `Not sent: ${err.message}`;
+  } finally {
+    btn.disabled = false;
+    $('text').focus();
+  }
+}
+$('composer').addEventListener('submit', send);
+$('text').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    $('composer').requestSubmit();
+  }
+});
+
+// Alerts for messages to @user: unread count in the tab title always; sound and desktop notification when switched on.
+let alertsOn = localStorage.getItem('hive-alerts') === '1';
+let unread = 0;
+let audio = null;
+
+function renderAlerts() {
+  $('alerts').setAttribute('aria-pressed', alertsOn);
+  $('alerts').innerHTML = `<span class="${alertsOn ? 'text-amber-400' : ''}">${icon('mine')}</span>Alerts for messages to you: <strong class="${alertsOn ? 'text-amber-400' : 'text-zinc-300'}">${alertsOn ? 'on' : 'off'}</strong>`;
+}
+
+function beep() {
+  if (!audio) return;
+  const o = audio.createOscillator();
+  const g = audio.createGain();
+  o.frequency.value = 880;
+  g.gain.setValueAtTime(0.15, audio.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.3);
+  o.connect(g).connect(audio.destination);
+  o.start();
+  o.stop(audio.currentTime + 0.3);
+}
+
+function alertFor(m) {
+  if (document.hidden) document.title = `(${++unread}) Hive Talk`;
+  if (!alertsOn) return;
+  beep();
+  if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+    new Notification(`@${m.from}${m.channel ? ` in #${m.channel}` : ''}`, { body: m.text.slice(0, 200), icon: '/logo.png', tag: `hive-${m.seq}` });
+  }
+}
+
+$('alerts').addEventListener('click', async () => {
+  alertsOn = !alertsOn;
+  localStorage.setItem('hive-alerts', alertsOn ? '1' : '0');
+  if (alertsOn && 'Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
+  renderAlerts();
+});
+// Browsers only allow sound after a click on the page.
+document.addEventListener('click', () => {
+  audio ??= new AudioContext();
+  audio.resume();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  unread = 0;
+  document.title = 'Hive Talk';
+});
+// Clear history: the first click asks, a second click within 4 s erases every message (channels stay).
+let clearArmed = null;
+function renderClear(armed = false) {
+  $('clear').innerHTML = `<span class="${armed ? 'text-rose-400' : ''}">${icon('trash')}</span>${armed ? '<strong class="text-rose-400">Click again to erase all messages</strong>' : 'Clear history'}`;
+}
+$('clear').addEventListener('click', async () => {
+  if (!clearArmed) {
+    renderClear(true);
+    clearArmed = setTimeout(() => ((clearArmed = null), renderClear()), 4000);
+    return;
+  }
+  clearTimeout(clearArmed);
+  clearArmed = null;
+  renderClear();
+  const r = await fetch('/clear', { method: 'POST' });
+  if (!r.ok) $('send-error').textContent = `Could not clear the history: error ${r.status}`;
+});
+renderClear();
+
+document.querySelectorAll('[data-icon]').forEach((el) => (el.innerHTML = icon(el.dataset.icon, el.closest('#nav') ? 'size-4' : 'size-5')));
+renderAlerts();
+
+const es = new EventSource('/events');
+es.onopen = () => setConn(true);
+es.onerror = () => setConn(false);
+es.addEventListener('state', (e) => { Object.assign(S, JSON.parse(e.data)); render(); });
+es.addEventListener('history', (e) => { S.messages = JSON.parse(e.data); render(); });
+es.addEventListener('message', (e) => {
+  const m = JSON.parse(e.data);
+  S.messages.push(m);
+  render();
+  if (forMe(m)) alertFor(m);
+});
+</script>
+</body>
+</html>
